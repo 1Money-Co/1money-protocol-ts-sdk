@@ -186,7 +186,10 @@ them. When one submit throws them, they also carry `problem`, the parsed
 errors that `settle` and `submitAndSettle` throw at the end have no body, so
 `problem` is absent there; read `observations`. `action` and `problemType` stay
 the fields to classify on: `problem` needs a string `type`, which an older node
-does not send. `TransactionLockedError` and
+does not send. `TransactionSubmissionError.errorCode` is the legacy `error_code`
+and is deprecated: the node can stop sending it. The error message names that
+code, or else the problem identifier (the part of the node's `type` after
+`https://developer.1moneynetwork.com/problem/`), or else only the HTTP status. `TransactionLockedError` and
 `TransactionOutcomeUnknownError` keep the raw `status` and `data` body; the unknown error also keeps the parsed
 transport value as `cause`. These fields explain the observation only; they do
 not make an unknown outcome safe to sign again.
@@ -247,7 +250,7 @@ try {
     const { receipt } = await client.transactions.settle(authorized);
   } else if (err instanceof TransactionSubmissionError) {
     // Rejected before admission. err.action / err.status /
-    // err.errorCode identify why -- fix the cause, then send again.
+    // err.problemType identify why -- fix the cause, then send again.
   } else {
     throw err;
   }

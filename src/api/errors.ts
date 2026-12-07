@@ -115,6 +115,17 @@ export function errorCodeOf(
     : undefined;
 }
 
+// The part of the node's problem `type` after its namespace,
+// for people to read.
+function problemIdOf(body: unknown): string | undefined {
+  const type = ownMember(body, 'type');
+  return typeof type === 'string' &&
+    type.startsWith(PROBLEM_TYPE_PREFIX) &&
+    type.length > PROBLEM_TYPE_PREFIX.length
+    ? type.slice(PROBLEM_TYPE_PREFIX.length)
+    : undefined;
+}
+
 // The node rejected this request before admission:
 // the node's `action` proves no effect (fix_request,
 // retry_later, use_other_node; see src/api/classify.ts).
@@ -133,6 +144,12 @@ export class TransactionSubmissionError extends
    */
   public readonly nonceUsed: boolean;
   readonly status: number;
+  /**
+   * The legacy `error_code` of the body, when it had one.
+   *
+   * @deprecated The node deprecated `error_code`; a later node
+   * release can remove it. Read `problemType` instead.
+   */
   readonly errorCode?: string;
   // The node's raw response body, in the `.data` shape of the
   // ParsedError a refused v2 write used to reach the caller as, so
@@ -155,8 +172,9 @@ export class TransactionSubmissionError extends
     } = {}
   ) {
     const errorCode = errorCodeOf({ data });
+    const reasonId = errorCode || problemIdOf(data);
     super(
-      `[1Money SDK]: Transaction rejected before admission (HTTP ${status}${errorCode ? `, ${errorCode}` : ''}): ${nodeMessage}. This request did not lock the transaction or use its nonce. Fix the cause before you send again. Sign a new transaction for the same intent only if no other transaction for it is locked, executed, or in an unknown state.`
+      `[1Money SDK]: Transaction rejected before admission (HTTP ${status}${reasonId ? `, ${reasonId}` : ''}): ${nodeMessage}. This request did not lock the transaction or use its nonce. Fix the cause before you send again. Sign a new transaction for the same intent only if no other transaction for it is locked, executed, or in an unknown state.`
     );
     this.name = 'TransactionSubmissionError';
     this.nonceUsed = problem.nonceUsed ?? false;

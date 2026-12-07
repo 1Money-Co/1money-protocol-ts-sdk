@@ -67,6 +67,56 @@ describe('v2 errors', function () {
     ]);
   });
 
+  describe('submission error message', function () {
+    const TYPE =
+      'https://developer.1moneynetwork.com/problem/chain_id_mismatch';
+    const messageOf = (data: unknown) =>
+      new TransactionSubmissionError(400, data, 'refused')
+        .message;
+
+    it('names the legacy error_code when the body has one', function () {
+      const error = new TransactionSubmissionError(
+        400,
+        { type: TYPE, error_code: 'CHAIN_ID_MISMATCH' },
+        'refused'
+      );
+      expect(error.message).to.contain(
+        '(HTTP 400, CHAIN_ID_MISMATCH): refused.'
+      );
+      expect(error.errorCode).to.equal('CHAIN_ID_MISMATCH');
+    });
+
+    it('names the problem identifier without error_code', function () {
+      const error = new TransactionSubmissionError(
+        400,
+        { type: TYPE, title: 'Chain id mismatch' },
+        'refused'
+      );
+      expect(error.message).to.contain(
+        '(HTTP 400, chain_id_mismatch): refused.'
+      );
+      expect(error.errorCode).to.equal(undefined);
+    });
+
+    it('shows only the status without error_code or problem type', function () {
+      expect(messageOf({})).to.contain(
+        '(HTTP 400): refused.'
+      );
+    });
+
+    it('shows only the status for a type outside the node namespace', function () {
+      for (const type of [
+        'about:blank',
+        'https://proxy.example/problem/blocked',
+        'https://developer.1moneynetwork.com/problem/'
+      ]) {
+        expect(messageOf({ type })).to.contain(
+          '(HTTP 400): refused.'
+        );
+      }
+    });
+  });
+
   describe('v2 surface helpers', function () {
     const NOT_ACTIVE_TYPE =
       'https://developer.1moneynetwork.com/problem/domain_separated_signature_not_active';
