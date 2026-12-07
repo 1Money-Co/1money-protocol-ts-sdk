@@ -14,6 +14,17 @@ const OTHER = `0x${'cd'.repeat(32)}`;
 const TYPE_PREFIX =
   'https://developer.1moneynetwork.com/problem/';
 
+// A node problem body without the legacy members
+// `error_code` and `message`, and without an action.
+function typed(identifier: string, title = identifier) {
+  return { type: `${TYPE_PREFIX}${identifier}`, title };
+}
+
+// The problem type an unknown outcome carries for a body.
+function problemTypeOf(body: object) {
+  return 'type' in body ? { problemType: body.type } : {};
+}
+
 // The value `post()` gives for a non-2xx answer
 // (src/client/core.ts parseError): `message` is the
 // axios text, `data` is the response body.
@@ -332,15 +343,17 @@ describe('classifySubmitResponse', function () {
     });
 
     it('does not take a value without a name for a ParsedError', function () {
-      expect(
-        classifySubmitResponse(
-          {
-            status: 400,
-            data: { error_code: 'validation_failed' }
-          },
-          LOCAL
-        ).kind
-      ).to.equal('unknown');
+      for (const data of [
+        { error_code: 'validation_failed' },
+        typed('invalid_signature')
+      ]) {
+        expect(
+          classifySubmitResponse(
+            { status: 400, data },
+            LOCAL
+          ).kind
+        ).to.equal('unknown');
+      }
     });
 
     it('does not read inherited members', function () {
@@ -450,72 +463,101 @@ describe('classifySubmitResponse', function () {
       // A ParsedError always has a numeric status; with a
       // string one the value is a bare body without an
       // action, so it is unknown, not rejected.
-      expect(
-        classifySubmitResponse(
-          {
-            name: 'AxiosError',
-            status: '400',
-            data: { error_code: 'validation_failed' }
-          },
-          LOCAL
-        ).kind
-      ).to.equal('unknown');
+      for (const data of [
+        { error_code: 'validation_failed' },
+        typed('invalid_signature')
+      ]) {
+        expect(
+          classifySubmitResponse(
+            {
+              name: 'AxiosError',
+              status: '400',
+              data
+            },
+            LOCAL
+          ).kind
+        ).to.equal('unknown');
+      }
     });
   });
 
   describe('rules 5 to 8: no action (legacy node or gateway)', function () {
     it('is unknown for a 422 business_transaction_failed (rule 5, UC7)', function () {
-      const body = {
-        error_code: 'business_transaction_failed',
-        message:
-          'Transaction processing failed: nonce higher than expected; local submit does not queue'
-      };
-      expect(
-        classifySubmitResponse(
-          parsedError(422, body),
-          LOCAL
-        )
-      ).to.deep.equal({
-        kind: 'unknown',
-        status: 422,
-        data: body,
-        cause: parsedError(422, body)
-      });
-    });
-
-    it('is unknown for a 408 (rule 6)', function () {
-      expect(
-        classifySubmitResponse(
-          parsedError(408, { message: 'timeout' }),
-          LOCAL
-        ).kind
-      ).to.equal('unknown');
-    });
-
-    it('is unknown for any other 4xx without an action: only the node action rejects (rule 7, UC8)', function () {
-      for (const [status, errorCode] of [
-        [400, 'validation_invalid_signature'],
-        [403, 'DOMAIN_SEPARATED_SIGNATURE_NOT_ACTIVE'],
-        [404, 'resource_not_found'],
-        [410, 'LEGACY_NATIVE_WRITE_ENDPOINT_DISABLED'],
-        [429, 'rate_limit_exceeded'],
-        [422, 'business_token_operation_failed']
-      ] as const) {
-        const body = {
-          error_code: errorCode,
-          message: 'refused'
-        };
+      for (const body of [
+        {
+          error_code: 'business_transaction_failed',
+          message:
+            'Transaction processing failed: nonce higher than expected; local submit does not queue'
+        },
+        typed('nonce_too_high', 'Nonce too high')
+      ]) {
         expect(
           classifySubmitResponse(
-            parsedError(status, body),
+            parsedError(422, body),
             LOCAL
           )
         ).to.deep.equal({
           kind: 'unknown',
-          status,
+          status: 422,
           data: body,
-          cause: parsedError(status, body)
+          cause: parsedError(422, body),
+          ...problemTypeOf(body)
         });
+      }
+    });
+
+    it('is unknown for a 408 (rule 6)', function () {
+      for (const body of [
+        { message: 'timeout' },
+        typed('handler_timeout')
+      ]) {
+        expect(
+          classifySubmitResponse(
+            parsedError(408, body),
+            LOCAL
+          ).kind
+        ).to.equal('unknown');
+      }
+    });
+
+    it('is unknown for any other 4xx without an action: only the node action rejects (rule 7, UC8)', function () {
+      for (const [status, errorCode, identifier] of [
+        [400, 'validation_invalid_signature', 'invalid_signature'],
+        [
+          403,
+          'DOMAIN_SEPARATED_SIGNATURE_NOT_ACTIVE',
+          'domain_separated_signature_not_active'
+        ],
+        [404, 'resource_not_found', 'resource_not_found'],
+        [
+          410,
+          'LEGACY_NATIVE_WRITE_ENDPOINT_DISABLED',
+          'legacy_write_endpoint_disabled'
+        ],
+        [429, 'rate_limit_exceeded', 'rate_limited'],
+        [
+          422,
+          'business_token_operation_failed',
+          'token_operation_precondition_failed'
+        ]
+      ] as const) {
+        for (const body of [
+          { error_code: errorCode, message: 'refused' },
+          typed(identifier)
+        ]) {
+          expect(
+            classifySubmitResponse(
+              parsedError(status, body),
+              LOCAL
+            )
+          ).to.deep.equal({
+            kind: 'unknown',
+            status,
+            data: body,
+            cause: parsedError(status, body),
+            ...problemTypeOf(body)
+          });
+        }
       }
     });
 
@@ -548,6 +590,7 @@ describe('classifySubmitResponse', function () {
     it('is unknown for a 5xx, a timeout, a network error, or a 2xx without a hash (rule 8, UC9)', function () {
       const cases: unknown[] = [
         parsedError(500, { message: 'system error' }),
+        parsedError(500, typed('internal_error')),
         parsedError(502, '<html>Bad Gateway</html>'),
         parsedError(503, undefined),
         // A timeout: status 500 and no body.
@@ -574,34 +617,40 @@ describe('classifySubmitResponse', function () {
     });
 
     it('keeps the status and the body of an unknown outcome', function () {
-      const response = parsedError(502, {
-        message: 'downstream failure'
-      });
-      expect(
-        classifySubmitResponse(response, LOCAL)
-      ).to.deep.equal({
-        kind: 'unknown',
-        status: 502,
-        data: { message: 'downstream failure' },
-        cause: response
-      });
+      for (const body of [
+        { message: 'downstream failure' },
+        typed('peer_network_failure')
+      ]) {
+        const response = parsedError(502, body);
+        expect(
+          classifySubmitResponse(response, LOCAL)
+        ).to.deep.equal({
+          kind: 'unknown',
+          status: 502,
+          data: body,
+          cause: response,
+          ...problemTypeOf(body)
+        });
+      }
     });
 
     it('never reads the message text', function () {
-      expect(
-        classifySubmitResponse(
-          parsedError(
-            422,
-            {
-              error_code: 'business_transaction_failed',
-              message:
-                'Transaction processing failed: already inflight; please retry later'
-            },
-            'already inflight'
-          ),
-          LOCAL
-        ).kind
-      ).to.equal('unknown');
+      const inFlight =
+        'Transaction processing failed: already inflight; please retry later';
+      for (const body of [
+        {
+          error_code: 'business_transaction_failed',
+          message: inFlight
+        },
+        typed('submission_already_in_flight', inFlight)
+      ]) {
+        expect(
+          classifySubmitResponse(
+            parsedError(422, body, 'already inflight'),
+            LOCAL
+          ).kind
+        ).to.equal('unknown');
+      }
     });
   });
 

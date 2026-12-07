@@ -81,6 +81,12 @@ function legacyBody(message: string) {
   };
 }
 
+// A node problem body without the legacy members
+// `error_code` and `message`, and without an action.
+function typed(identifier: string, title = identifier) {
+  return { type: `${TYPE_PREFIX}${identifier}`, title };
+}
+
 function pinned(reason: string): string {
   return `Transaction processing failed: ${reason}`;
 }
@@ -129,6 +135,9 @@ describe('submit classification (the Rust SDK contract)', function () {
     expect(kind(400, { hash: LOCAL, error_code: 'x' })).to.equal(
       'unknown'
     );
+    expect(
+      kind(400, { hash: LOCAL, ...typed('invalid_signature') })
+    ).to.equal('unknown');
     expect(kind(500, { hash: LOCAL })).to.equal('unknown');
   });
 
@@ -238,6 +247,24 @@ describe('submit classification (the Rust SDK contract)', function () {
         error_code: 'business_insufficient_funds',
         message: 'm'
       })
+    ).to.equal('unknown');
+    expect(kind(400, body)).to.equal('unknown');
+  });
+
+  it('rule 5: a 422 problem type without an action is unknown for any title', function () {
+    const body = typed(
+      'submission_already_in_flight',
+      'already inflight; please retry later'
+    );
+    expect(kind(422, body)).to.equal('unknown');
+    expect(
+      kind(
+        422,
+        typed(
+          'insufficient_balance',
+          pinned('Insufficient balance: required 10, available 1')
+        )
+      )
     ).to.equal('unknown');
     expect(kind(400, body)).to.equal('unknown');
   });
@@ -371,6 +398,7 @@ describe('submit classification (the Rust SDK contract)', function () {
     expect(
       kind(408, { error_code: 'request_timeout', message: 'm' })
     ).to.equal('unknown');
+    expect(kind(408, typed('handler_timeout'))).to.equal('unknown');
     expect(kindOfText(408, 'Request Timeout')).to.equal('unknown');
   });
 
@@ -382,6 +410,10 @@ describe('submit classification (the Rust SDK contract)', function () {
       expect(
         kind(status, { error_code: 'c', message: 'm' }),
         String(status)
+      ).to.equal('unknown');
+      expect(
+        kind(status, typed('resource_not_found')),
+        `${status} typed`
       ).to.equal('unknown');
     }
     expect(
@@ -445,6 +477,10 @@ describe('submit classification (the Rust SDK contract)', function () {
         kind(status, { error_code: 'system_x', message: 'm' }),
         String(status)
       ).to.equal('unknown');
+      expect(
+        kind(status, typed('internal_error')),
+        `${status} typed`
+      ).to.equal('unknown');
     }
     expect(classifyAnswer(TRANSPORT).kind).to.equal('unknown');
   });
@@ -504,6 +540,13 @@ describe('settle read results (the Rust SDK contract)', function () {
     expect(readResult(http(404, retryLater))).to.equal('throttled');
     expect(readResult(http(502, 'bad gateway'))).to.equal('failed');
     expect(readResult(http(400, notFound))).to.equal('failed');
+    const typedNotFound = JSON.stringify(
+      typed('transaction_not_found')
+    );
+    expect(readResult(http(404, typedNotFound))).to.equal(
+      'not_found'
+    );
+    expect(readResult(http(400, typedNotFound))).to.equal('failed');
     expect(readResult(TRANSPORT)).to.equal('failed');
   });
 
