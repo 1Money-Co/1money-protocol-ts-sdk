@@ -124,8 +124,8 @@ Imported from the package **root only** — `isNativeV2NotActive`,
 `isLegacyWriteDisabled`, `TransactionHashMismatchError`,
 `TransactionLockedError`, `TransactionSubmissionError`,
 `TransactionOutcomeUnknownError`, the
-`TransactionSubmittedState` type (`= true | false | 'unknown'`), and the raw
-`V2_ERROR_CODES` map are all root exports (`src/index.ts` re-exports
+`TransactionSubmittedState` type (`= true | false | 'unknown'`), and the
+deprecated `V2_ERROR_CODES` map are all root exports (`src/index.ts` re-exports
 `./api/errors`); none of them are re-exported from `/api`. These only apply to
 the native v2 / legacy v1 **write** surface — read endpoints don't raise them.
 
@@ -186,7 +186,10 @@ them. When one submit throws them, they also carry `problem`, the parsed
 errors that `settle` and `submitAndSettle` throw at the end have no body, so
 `problem` is absent there; read `observations`. `action` and `problemType` stay
 the fields to classify on: `problem` needs a string `type`, which an older node
-does not send. `TransactionLockedError` and
+does not send. `TransactionSubmissionError.errorCode` is the legacy `error_code`
+and is deprecated: the node can stop sending it. The error message names that
+code, or else the problem identifier (the part of the node's `type` after
+`https://developer.1moneynetwork.com/problem/`), or else only the HTTP status. `TransactionLockedError` and
 `TransactionOutcomeUnknownError` keep the raw `status` and `data` body; the unknown error also keeps the parsed
 transport value as `cause`. These fields explain the observation only; they do
 not make an unknown outcome safe to sign again.
@@ -247,7 +250,7 @@ try {
     const { receipt } = await client.transactions.settle(authorized);
   } else if (err instanceof TransactionSubmissionError) {
     // Rejected before admission. err.action / err.status /
-    // err.errorCode identify why -- fix the cause, then send again.
+    // err.problemType identify why -- fix the cause, then send again.
   } else {
     throw err;
   }
@@ -426,19 +429,20 @@ Errors the token authority helpers throw before or around a send:
 A soft fail is not a refusal: it is certified, uses the nonce, and has a
 receipt with `success: false` and a `SoftFail` event (`receiptOutcomeOf`).
 
-### The five error codes
+### The v2 surface helpers
 
-| Code | HTTP | Meaning |
-| --- | --- | --- |
-| `DOMAIN_SEPARATED_SIGNATURE_NOT_ACTIVE` | 403 | The node hasn't activated `/v2` yet (`NativeWriteMode` is `v1_only`). |
-| `LEGACY_NATIVE_WRITE_ENDPOINT_DISABLED` | 410 | The node has disabled the legacy `/v1` write surface (`NativeWriteMode` is `v2_only`). |
-| `UNSUPPORTED_AUTHORIZATION_TYPE` | 400 | `authorization.type` isn't a recognized tag (`single_secp256k1` / `multisig_secp256k1`). |
-| `DOMAIN_SEPARATED_SIGNATURE_REQUIRED` | 400 | A legacy top-level signature was posted to `/v2`. |
-| `RAW_TRANSACTION_ENDPOINT_REMOVED` | 410 | `POST /v1/transactions/raw` is retired. |
+Two helpers tell you which write surface the node refused. Each decides on the
+whole problem `type` of the error's `.data` body, as the Rust SDK does, and
+returns false for a body without that type: a body with only the legacy
+`error_code` gives false.
 
-The error arrives as a `ParsedError` whose `.data.error_code` carries one of
-these strings. Two helpers check it for you instead of string-comparing
-`err.data.error_code` yourself:
+| Helper | Problem `type` | HTTP | Meaning |
+| --- | --- | --- | --- |
+| `isNativeV2NotActive` | `https://developer.1moneynetwork.com/problem/domain_separated_signature_not_active` | 403 | The node hasn't activated `/v2` yet (`NativeWriteMode` is `v1_only`). |
+| `isLegacyWriteDisabled` | `https://developer.1moneynetwork.com/problem/legacy_write_endpoint_disabled` | 410 | The node has disabled the legacy `/v1` write surface (`NativeWriteMode` is `v2_only`). |
+
+The error is a `ParsedError` or one of the write errors above; both keep the
+node's body in `.data`:
 
 ```typescript
 import { isNativeV2NotActive, isLegacyWriteDisabled } from '@1money/protocol-ts-sdk';
@@ -458,6 +462,10 @@ try {
   }
 }
 ```
+
+`V2_ERROR_CODES` lists the legacy `error_code` values of the v2 write surface.
+It is deprecated: the node deprecated `error_code` and a later release can
+remove it, so decide on the problem `type` (`err.problem?.type`) instead.
 
 Check `client.status.getNativeWriteStatus()` (see `api-reference.md`) to know
 which surface is live *before* you submit, rather than discovering it from a

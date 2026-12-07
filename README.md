@@ -128,7 +128,7 @@ Otherwise it throws one of these errors. Branch on `instanceof`:
 
 | Thrown | `submitted` | What to do |
 | --- | --- | --- |
-| `TransactionSubmissionError` | `false` | The node rejected the request before admission. Fix the cause (`err.action`, `err.status`, `err.errorCode`), then send again. |
+| `TransactionSubmissionError` | `false` | The node rejected the request before admission. Fix the cause (`err.action`, `err.status`, `err.problemType`), then send again. |
 | `TransactionLockedError` | `true` | The node holds this exact transaction. Resend the same `authorized` until its receipt appears. |
 | `TransactionOutcomeUnknownError` | `'unknown'` | The SDK cannot tell. Look up `err.transactionHash` and resend the same `authorized` until you know the state. |
 | `TransactionHashMismatchError` | `true` | The node admitted the transaction, but returned a different hash. Do not send again. |

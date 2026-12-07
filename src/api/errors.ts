@@ -1,5 +1,9 @@
 import { sameHash } from './hash';
-import { parseProblem } from './problem';
+import {
+  ownMember,
+  parseProblem,
+  PROBLEM_TYPE_PREFIX
+} from './problem';
 
 import type { ApiProblem, ClientAction } from './problem';
 import type { AuthorizedTxV2 } from '@/signing/v2';
@@ -8,8 +12,13 @@ import type {
   SettleObservation
 } from './settle';
 
-// Error codes specific to the /v2 domain-separated
-// write surface.
+/**
+ * Legacy `error_code` values of the /v2 write surface.
+ *
+ * @deprecated The node deprecated `error_code`; a later node
+ * release can remove it. Decide on the problem `type`
+ * (`problem.type`) instead.
+ */
 export const V2_ERROR_CODES = {
   // 403 - the node has not activated /v2 yet
   // (NativeWriteMode V1Only).
@@ -106,6 +115,17 @@ export function errorCodeOf(
     : undefined;
 }
 
+// The part of the node's problem `type` after its namespace,
+// for people to read.
+function problemIdOf(body: unknown): string | undefined {
+  const type = ownMember(body, 'type');
+  return typeof type === 'string' &&
+    type.startsWith(PROBLEM_TYPE_PREFIX) &&
+    type.length > PROBLEM_TYPE_PREFIX.length
+    ? type.slice(PROBLEM_TYPE_PREFIX.length)
+    : undefined;
+}
+
 // The node rejected this request before admission:
 // the node's `action` proves no effect (fix_request,
 // retry_later, use_other_node; see src/api/classify.ts).
@@ -124,14 +144,16 @@ export class TransactionSubmissionError extends
    */
   public readonly nonceUsed: boolean;
   readonly status: number;
+  /**
+   * The legacy `error_code` of the body, when it had one.
+   *
+   * @deprecated The node deprecated `error_code`; a later node
+   * release can remove it. Read `problemType` instead.
+   */
   readonly errorCode?: string;
-  // The node's raw response body (not just the extracted
-  // `errorCode`) -- preserved so `isNativeV2NotActive` /
-  // `isLegacyWriteDisabled` (which read `.data.error_code`) keep
-  // working exactly as documented against a refused v2 write. Before
-  // this error type existed, that refusal reached the caller as a
-  // raw ParsedError with the same `.data` shape; this replaces that
-  // shape, not narrows it.
+  // The node's raw response body, in the `.data` shape of the
+  // ParsedError a refused v2 write used to reach the caller as, so
+  // `isNativeV2NotActive` and `isLegacyWriteDisabled` read it alike.
   readonly data?: unknown;
   // The node's `action`, when the body had one.
   readonly action?: ClientAction;
@@ -150,8 +172,9 @@ export class TransactionSubmissionError extends
     } = {}
   ) {
     const errorCode = errorCodeOf({ data });
+    const reasonId = errorCode || problemIdOf(data);
     super(
-      `[1Money SDK]: Transaction rejected before admission (HTTP ${status}${errorCode ? `, ${errorCode}` : ''}): ${nodeMessage}. This request did not lock the transaction or use its nonce. Fix the cause before you send again. Sign a new transaction for the same intent only if no other transaction for it is locked, executed, or in an unknown state.`
+      `[1Money SDK]: Transaction rejected before admission (HTTP ${status}${reasonId ? `, ${reasonId}` : ''}): ${nodeMessage}. This request did not lock the transaction or use its nonce. Fix the cause before you send again. Sign a new transaction for the same intent only if no other transaction for it is locked, executed, or in an unknown state.`
     );
     this.name = 'TransactionSubmissionError';
     this.nonceUsed = problem.nonceUsed ?? false;
@@ -324,28 +347,43 @@ export class TransactionOutcomeUnknownError extends
   }
 }
 
-// True when the node has not activated the /v2
-// write surface. Callers in a migration window can
-// fall back to the explicit legacyV1 namespace --
-// but only by re-preparing the transaction, never
-// by resubmitting the same signed bytes.
-export function isNativeV2NotActive(
-  error: unknown
+const NATIVE_V2_NOT_ACTIVE_TYPE = `${PROBLEM_TYPE_PREFIX}domain_separated_signature_not_active`;
+const LEGACY_WRITE_DISABLED_TYPE = `${PROBLEM_TYPE_PREFIX}legacy_write_endpoint_disabled`;
+
+// Like the Rust SDK, decides on the problem type only: the
+// node deprecated `error_code`, so a body without the
+// node's type gives no kind.
+function hasProblemType(
+  error: unknown,
+  type: string
 ): boolean {
   return (
-    errorCodeOf(error) ===
-    V2_ERROR_CODES.DOMAIN_SEPARATED_SIGNATURE_NOT_ACTIVE
+    parseProblem(ownMember(error, 'data'))?.type === type
   );
 }
 
-// True when the node has disabled the legacy /v1
-// write surface.
+/**
+ * True when the node has not activated the /v2 write surface.
+ * Callers in a migration window can fall back to the explicit
+ * legacyV1 namespace, but only by re-preparing the transaction,
+ * never by resubmitting the same signed bytes.
+ */
+export function isNativeV2NotActive(
+  error: unknown
+): boolean {
+  return hasProblemType(
+    error,
+    NATIVE_V2_NOT_ACTIVE_TYPE
+  );
+}
+
+/** True when the node has disabled the legacy /v1 write surface. */
 export function isLegacyWriteDisabled(
   error: unknown
 ): boolean {
-  return (
-    errorCodeOf(error) ===
-    V2_ERROR_CODES.LEGACY_NATIVE_WRITE_ENDPOINT_DISABLED
+  return hasProblemType(
+    error,
+    LEGACY_WRITE_DISABLED_TYPE
   );
 }
 

@@ -67,34 +67,139 @@ describe('v2 errors', function () {
     ]);
   });
 
-  it('narrows a not-active rejection', function () {
-    expect(
-      isNativeV2NotActive({
-        status: 403,
-        data: {
-          error_code:
-            'DOMAIN_SEPARATED_SIGNATURE_NOT_ACTIVE'
-        }
-      })
-    ).to.equal(true);
-    expect(isNativeV2NotActive({})).to.equal(
-      false
-    );
-    expect(
-      isNativeV2NotActive(undefined)
-    ).to.equal(false);
+  describe('submission error message', function () {
+    const TYPE =
+      'https://developer.1moneynetwork.com/problem/chain_id_mismatch';
+    const messageOf = (data: unknown) =>
+      new TransactionSubmissionError(400, data, 'refused')
+        .message;
+
+    it('names the legacy error_code when the body has one', function () {
+      const error = new TransactionSubmissionError(
+        400,
+        { type: TYPE, error_code: 'CHAIN_ID_MISMATCH' },
+        'refused'
+      );
+      expect(error.message).to.contain(
+        '(HTTP 400, CHAIN_ID_MISMATCH): refused.'
+      );
+      expect(error.errorCode).to.equal('CHAIN_ID_MISMATCH');
+    });
+
+    it('names the problem identifier without error_code', function () {
+      const error = new TransactionSubmissionError(
+        400,
+        { type: TYPE, title: 'Chain id mismatch' },
+        'refused'
+      );
+      expect(error.message).to.contain(
+        '(HTTP 400, chain_id_mismatch): refused.'
+      );
+      expect(error.errorCode).to.equal(undefined);
+    });
+
+    it('shows only the status without error_code or problem type', function () {
+      expect(messageOf({})).to.contain(
+        '(HTTP 400): refused.'
+      );
+    });
+
+    it('shows only the status for a type outside the node namespace', function () {
+      for (const type of [
+        'about:blank',
+        'https://proxy.example/problem/blocked',
+        'https://developer.1moneynetwork.com/problem/'
+      ]) {
+        expect(messageOf({ type })).to.contain(
+          '(HTTP 400): refused.'
+        );
+      }
+    });
   });
 
-  it('narrows a legacy-disabled rejection', function () {
-    expect(
-      isLegacyWriteDisabled({
+  describe('v2 surface helpers', function () {
+    const NOT_ACTIVE_TYPE =
+      'https://developer.1moneynetwork.com/problem/domain_separated_signature_not_active';
+    const LEGACY_DISABLED_TYPE =
+      'https://developer.1moneynetwork.com/problem/legacy_write_endpoint_disabled';
+    const OTHER_TYPE =
+      'https://developer.1moneynetwork.com/problem/insufficient_balance';
+    const cases = [
+      {
+        helper: isNativeV2NotActive,
+        status: 403,
+        type: NOT_ACTIVE_TYPE,
+        legacyCode:
+          'DOMAIN_SEPARATED_SIGNATURE_NOT_ACTIVE'
+      },
+      {
+        helper: isLegacyWriteDisabled,
         status: 410,
-        data: {
-          error_code:
-            'LEGACY_NATIVE_WRITE_ENDPOINT_DISABLED'
-        }
-      })
-    ).to.equal(true);
+        type: LEGACY_DISABLED_TYPE,
+        legacyCode:
+          'LEGACY_NATIVE_WRITE_ENDPOINT_DISABLED'
+      }
+    ];
+
+    for (const c of cases) {
+      describe(c.helper.name, function () {
+        it('is true for the node problem type without error_code', function () {
+          expect(
+            c.helper({
+              status: c.status,
+              data: { type: c.type, status: c.status }
+            })
+          ).to.equal(true);
+        });
+
+        it('is true on a TransactionSubmissionError with the type', function () {
+          expect(
+            c.helper(
+              new TransactionSubmissionError(
+                c.status,
+                { type: c.type },
+                'refused'
+              )
+            )
+          ).to.equal(true);
+        });
+
+        it('is false for a body with only the legacy error_code', function () {
+          expect(
+            c.helper({
+              status: c.status,
+              data: { error_code: c.legacyCode }
+            })
+          ).to.equal(false);
+        });
+
+        it('is false for another node problem type', function () {
+          expect(
+            c.helper({
+              status: c.status,
+              data: {
+                type: OTHER_TYPE,
+                error_code: c.legacyCode
+              }
+            })
+          ).to.equal(false);
+        });
+
+        it('is false for a type that only extends the URI', function () {
+          expect(
+            c.helper({
+              data: { type: `${c.type}_x` }
+            })
+          ).to.equal(false);
+        });
+
+        it('is false for no error or no body', function () {
+          expect(c.helper(undefined)).to.equal(false);
+          expect(c.helper({})).to.equal(false);
+          expect(c.helper({ data: 'x' })).to.equal(false);
+        });
+      });
+    }
   });
 
   it('accepts a matching hash regardless of case', function () {

@@ -211,6 +211,7 @@ describe('submitAuthorized', function () {
             headers: {},
             config,
             data: {
+              type: 'https://developer.1moneynetwork.com/problem/domain_separated_signature_not_active',
               error_code:
                 'DOMAIN_SEPARATED_SIGNATURE_NOT_ACTIVE',
               message:
@@ -237,8 +238,8 @@ describe('submitAuthorized', function () {
       expect(caught).to.not.be.instanceOf(
         TransactionHashMismatchError
       );
-      // isNativeV2NotActive reads `.data.error_code`, which the
-      // error keeps.
+      // isNativeV2NotActive reads the problem type of `.data`,
+      // which the error keeps.
       expect(isNativeV2NotActive(err)).to.equal(
         true
       );
