@@ -67,34 +67,89 @@ describe('v2 errors', function () {
     ]);
   });
 
-  it('narrows a not-active rejection', function () {
-    expect(
-      isNativeV2NotActive({
+  describe('v2 surface helpers', function () {
+    const NOT_ACTIVE_TYPE =
+      'https://developer.1moneynetwork.com/problem/domain_separated_signature_not_active';
+    const LEGACY_DISABLED_TYPE =
+      'https://developer.1moneynetwork.com/problem/legacy_write_endpoint_disabled';
+    const OTHER_TYPE =
+      'https://developer.1moneynetwork.com/problem/insufficient_balance';
+    const cases = [
+      {
+        helper: isNativeV2NotActive,
         status: 403,
-        data: {
-          error_code:
-            'DOMAIN_SEPARATED_SIGNATURE_NOT_ACTIVE'
-        }
-      })
-    ).to.equal(true);
-    expect(isNativeV2NotActive({})).to.equal(
-      false
-    );
-    expect(
-      isNativeV2NotActive(undefined)
-    ).to.equal(false);
-  });
-
-  it('narrows a legacy-disabled rejection', function () {
-    expect(
-      isLegacyWriteDisabled({
+        type: NOT_ACTIVE_TYPE,
+        legacyCode:
+          'DOMAIN_SEPARATED_SIGNATURE_NOT_ACTIVE'
+      },
+      {
+        helper: isLegacyWriteDisabled,
         status: 410,
-        data: {
-          error_code:
-            'LEGACY_NATIVE_WRITE_ENDPOINT_DISABLED'
-        }
-      })
-    ).to.equal(true);
+        type: LEGACY_DISABLED_TYPE,
+        legacyCode:
+          'LEGACY_NATIVE_WRITE_ENDPOINT_DISABLED'
+      }
+    ];
+
+    for (const c of cases) {
+      describe(c.helper.name, function () {
+        it('is true for the node problem type without error_code', function () {
+          expect(
+            c.helper({
+              status: c.status,
+              data: { type: c.type, status: c.status }
+            })
+          ).to.equal(true);
+        });
+
+        it('is true on a TransactionSubmissionError with the type', function () {
+          expect(
+            c.helper(
+              new TransactionSubmissionError(
+                c.status,
+                { type: c.type },
+                'refused'
+              )
+            )
+          ).to.equal(true);
+        });
+
+        it('is false for a body with only the legacy error_code', function () {
+          expect(
+            c.helper({
+              status: c.status,
+              data: { error_code: c.legacyCode }
+            })
+          ).to.equal(false);
+        });
+
+        it('is false for another node problem type', function () {
+          expect(
+            c.helper({
+              status: c.status,
+              data: {
+                type: OTHER_TYPE,
+                error_code: c.legacyCode
+              }
+            })
+          ).to.equal(false);
+        });
+
+        it('is false for a type that only extends the URI', function () {
+          expect(
+            c.helper({
+              data: { type: `${c.type}_x` }
+            })
+          ).to.equal(false);
+        });
+
+        it('is false for no error or no body', function () {
+          expect(c.helper(undefined)).to.equal(false);
+          expect(c.helper({})).to.equal(false);
+          expect(c.helper({ data: 'x' })).to.equal(false);
+        });
+      });
+    }
   });
 
   it('accepts a matching hash regardless of case', function () {
