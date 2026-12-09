@@ -93,6 +93,8 @@ interface ParsedError<T extends string = string> {
   message: string;
   stack: string;
   status: number;   // HTTP status, or 500 if none
+  cause?: unknown;  // original error, non-enumerable
+  bodyReadFailed?: true; // received headers followed by an interrupted body
   data?: any;       // server error body when present
   problem?: ApiProblem; // parsed problem details of `data`, when present
 }
@@ -106,7 +108,7 @@ request ID, `urn:uuid:<id>`), `title`, `status`, and `members` (the typed
 members of the type, as sent; nested values are shared with `data`), with the
 accessors `txHash` (`tx_hash` as sent) and `retryAfterSecs`. `problem` is absent when the body has no string `type`
 (an older node, or an empty or text body). With the default login rule
-(`isLogin`, `src/client/index.ts`), an HTTP 401 never becomes a `ParsedError`:
+(`isLogin`, `src/client/index.ts`), a complete HTTP 401 takes the login path:
 the client passes the raw body to `.login()`, or resolves the promise with it, so it has no
 `problem`; read `type` and `action` from that body. Decide on `problem.type` and
 `problem.action`, never on `message` or `title`. A 404 with type
@@ -114,7 +116,7 @@ the client passes the raw body to `.login()`, or resolves the promise with it, s
 
 > **Timeout discriminator caveat.** A timeout is typed `ParsedError<'timeout'>`,
 > but that `'timeout'` is only the *type-level* tag — at runtime the object is a
-> plain `Error('timeout')`, so `name === 'Error'` and **`message === 'timeout'`**.
+> parsed error with a `TimeoutError` cause, so `name === 'Error'` and **`message === 'timeout'`**.
 > To detect a timeout in a `catch`, check `err.message === 'timeout'` (or just use
 > the `.timeout()` handler), **not** `err.name === 'timeout'`.
 

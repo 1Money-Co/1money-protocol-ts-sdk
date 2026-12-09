@@ -11,6 +11,10 @@ export type ParsedError<T extends string = string> = {
   stack: string;
   status: number;
   data?: any;
+  /** Original error, accessible without including request details in JSON. */
+  cause?: unknown;
+  /** Headers arrived but the transport could not deliver a complete body. */
+  bodyReadFailed?: true;
   /** The problem details of `data`, when the node sent them. */
   problem?: ApiProblem;
   /**
@@ -424,7 +428,7 @@ export class Request {
     this.request = this.request.bind(this);
   }
 
-  private parseError(err: any): ParsedError {
+  private parseError(err: any, cause: unknown = err): ParsedError {
     if (typeof err === 'string') err = new Error(err);
 
     // Ensure we have a valid error object
@@ -435,31 +439,28 @@ export class Request {
     const name: string = err?.name ?? 'Error';
     const message: string = err?.message ?? err?.toString?.() ?? 'Unknown error';
     const stack: string = err?.stack ?? '';
-    const status = err?.response?.status ?? 500;
-    const data = err?.response?.data ?? undefined;
+    const receivedStatus = err.response?.status ?? err.request?.res?.statusCode;
+    const bodyReadFailed = receivedStatus !== undefined &&
+      (!err.response || err.request?.res?.complete === false ||
+        (err.code === 'ERR_BAD_RESPONSE' && err.response?.data === undefined));
+    const status = receivedStatus ?? 500;
+    const data = bodyReadFailed ? undefined : err.response?.data ?? undefined;
     const problem = parseProblem(data);
 
     // Validate status code
-    if (typeof status !== 'number' || status < 100 || status > 599) {
-      return {
-        name: 'InvalidStatusError',
-        message: 'Invalid HTTP status code',
-        stack,
-        status: 500,
-        data,
-        ...(problem && { problem })
-      };
-    }
-
-    return {
-      name,
-      message,
+    const invalidStatus = typeof status !== 'number' || status < 100 || status > 599;
+    const parsed: ParsedError = {
+      name: invalidStatus ? 'InvalidStatusError' : name,
+      message: invalidStatus ? 'Invalid HTTP status code' : message,
       stack,
-      status,
+      status: invalidStatus ? 500 : status,
       data,
+      ...(bodyReadFailed && { bodyReadFailed: true as const }),
       ...(problem && { problem }),
       ...(err?.redirected === true && { redirected: true as const })
     };
+    Object.defineProperty(parsed, 'cause', { value: cause });
+    return parsed;
   }
 
   // A browser's XMLHttpRequest follows every redirect and cannot be told
@@ -483,12 +484,12 @@ export class Request {
 
   private mergeSignals(...signals: AbortSignal[]): { signal: AbortSignal; cleanup: () => void } {
     const controller = new AbortController();
-    const onAbort = () => controller.abort();
     const cleanups: (() => void)[] = [];
 
     for (const signal of signals) {
+      const onAbort = () => controller.abort(signal.reason);
       if (signal.aborted) {
-        controller.abort();
+        onAbort();
         break;
       }
       signal.addEventListener('abort', onAbort);
@@ -642,9 +643,9 @@ export class Request {
         ),
       };
 
-      const errorHandler = async (e: any, headers: AxiosReqHeaders | AxiosResHeaders) => {
+      const errorHandler = async (parsed: ParsedError, headers: AxiosReqHeaders | AxiosResHeaders) => {
         try {
-          let err = this.parseError(e);
+          let err = parsed;
           const result = await Promise.resolve(callbacks.error(err, headers));
           if (existedChainHandler.error) err = result;
           existedHandler.error ? ResPromise._resolve!(err) : ResPromise._reject!(err);
@@ -684,15 +685,16 @@ export class Request {
         timer = setTimeout(async () => {
           try {
             isTimeout = true;
+            const reason = new DOMException('timeout', 'TimeoutError');
+            controller.abort(reason);
             cleanup();
-            controller.abort();
-            let err = this.parseError('timeout') as ParsedError<'timeout'>;
+            let err = this.parseError('timeout', reason) as ParsedError<'timeout'>;
             // @ts-ignore
             const res = await Promise.resolve(callbacks.timeout(err, options.headers ?? {}));
             if (existedChainHandler.timeout) err = res;
             existedHandler.timeout ? ResPromise._resolve!(err) : ResPromise._reject!(err);
           } catch (e) {
-            errorHandler(e, options.headers ?? {});
+            errorHandler(this.parseError(e), options.headers ?? {});
           }
         }, _timeout);
       }
@@ -731,7 +733,7 @@ export class Request {
           }
           ResPromise._resolve!(res);
         } catch (e) {
-          errorHandler(e, headers);
+          errorHandler(this.parseError(e), headers);
         }
       }).catch(async (err: AxiosError<any>) => {
         if (isTimeout) return;
@@ -745,12 +747,13 @@ export class Request {
           });
         }
 
-        const data = err.response?.data ?? {};
+        const parsed = this.parseError(err);
+        const data = parsed.data ?? {};
         const responseStatus = err.response?.status;
-        const quiet = typeof responseStatus === 'number' && (options.quietStatuses?.includes(responseStatus) ?? false);
-        if (!quiet) console.error(`[1Money SDK]: Error(${err.status ?? 500}, ${err.code ?? 'UNKNOWN'}), Message: ${err.message}, Config: ${err.config?.method}, ${err.config?.baseURL ?? ''}${err.config?.url ?? ''};`);
+        const quiet = !parsed.bodyReadFailed && typeof responseStatus === 'number' && (options.quietStatuses?.includes(responseStatus) ?? false);
+        if (!quiet) console.error(`[1Money SDK]: Error(${parsed.status}, ${err.code ?? 'UNKNOWN'}), Message: ${err.message}, Config: ${err.config?.method}, ${err.config?.baseURL ?? ''}${err.config?.url ?? ''};`);
 
-        const status = err.response?.status ?? 500;
+        const status = parsed.status;
         const headers = err.response?.headers ?? {};
 
         // A redirected answer or a 3xx is not the node's: it never goes to
@@ -761,15 +764,15 @@ export class Request {
 
         try {
           let res = data;
-          const doLogin = !notTheNodes && rules.login?.(data, status, headers);
+          const doLogin = !parsed.bodyReadFailed && !notTheNodes && rules.login?.(data, status, headers);
           if (doLogin) {
             res = await Promise.resolve(callbacks.login(res, headers));
             ResPromise._resolve!(res);
           } else {
-            errorHandler(err, headers);
+            errorHandler(parsed, headers);
           }
         } catch (e) {
-          errorHandler(e, headers);
+          errorHandler(this.parseError(e), headers);
         }
       });
     });

@@ -1,3 +1,4 @@
+import { AxiosError } from 'axios';
 import { expect } from 'chai';
 import 'mocha';
 
@@ -196,6 +197,19 @@ describe('submitAuthorized', function () {
         baseURL: originalBaseURL,
         onError: undefined
       });
+    });
+
+    it('retains the cause of an incomplete answer through the global error handler', async function () {
+      const cause = new AxiosError('body interrupted', 'ERR_BAD_RESPONSE');
+      axiosStatic.defaults.adapter = async config => {
+        cause.response = { status: 200, statusText: 'OK', headers: {}, config, data: undefined };
+        throw cause;
+      };
+      const result = await submitAuthorized(AUTHORIZED, 'payment').catch(error => error);
+      expect(result).to.be.instanceOf(TransactionOutcomeUnknownError);
+      expect(result.submitted).to.equal('unknown');
+      expect(result.status).to.equal(200);
+      expect(result.cause.cause).to.equal(cause);
     });
 
     it('throws TransactionOutcomeUnknownError, not TransactionHashMismatchError, for a refusal without the node action', async function () {

@@ -48,6 +48,8 @@ error answer. A browser's `XMLHttpRequest` still follows a redirect; the error
 then has `redirected: true` (see "Redirects" in the root README). A redirected
 answer or a `3xx` never goes to the login handler.
 
+A transport failure exposes the original error in the non-enumerable `ParsedError.cause`. When the transport reports an interrupted body and its HTTP status, `bodyReadFailed` is true, the status is retained, and the error handler receives it even for HTTP 401. The SDK deadline has a `TimeoutError` cause.
+
 A rejected request writes one `console.error` line before its handlers run.
 Pass `quietStatuses` to stop that line for the HTTP statuses that are an
 expected answer for the request, such as a 404 while a receipt is not there
