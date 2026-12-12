@@ -13,7 +13,8 @@ The API is organized into the following modules:
 - `status` - Native write status, envelope mode and health
 - `authority/` - Token authority model helpers: envelope mode, typed refusals,
   settled envelope and lane clawback send helpers, and the result reads
-  (see `skills/1money-protocol-sdk/references/transactions.md`)
+  (see `skills/1money-protocol-sdk/references/transactions.md`). An interrupted
+  receipt or status 404 causes both authority state helpers to throw `AuthorityReadError`.
 
 ## Usage
 

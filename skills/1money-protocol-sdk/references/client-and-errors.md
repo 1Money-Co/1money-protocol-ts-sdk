@@ -100,6 +100,8 @@ interface ParsedError<T extends string = string> {
 }
 ```
 
+For Node HTTP requests with `responseType: 'stream'`, the default 401 login path receives the readable stream as soon as headers arrive. Other rejected statuses expose it in `ParsedError.data`. Handle later read failures on the stream.
+
 `ApiProblem` (a type export of the root and of `/client`, `src/api/problem.ts`) is the node's RFC 9457
 problem body: `type` (the type URI; compare the whole string), `action` (one of
 the five client actions, `undefined` when missing, unknown, or under a `type`
@@ -423,7 +425,7 @@ Errors the token authority helpers throw before or around a send:
 - `UnrecognizedEnvelopeModeError` (`submitted: false`, `reported`): a mode this
   SDK does not know. Nothing was sent; upgrade the SDK.
 - `AuthorityReadError` (`status?`): a state read gave no answer this SDK can
-  read and no 404: an HTTP error, no answer, an unknown status, or a receipt
+  read. Examples include an interrupted receipt or status 404, another HTTP error, no answer, an unknown status, or a receipt
   it cannot read. It says nothing about the transaction.
 - `laneClawbackRecordOf` (and `laneClawbackFate`) throws a plain `Error` for a
   stored lane clawback whose hash does not match its request.

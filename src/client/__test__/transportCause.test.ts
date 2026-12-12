@@ -1,6 +1,8 @@
 import { AxiosError } from 'axios';
 import { expect } from 'chai';
 import { createServer } from 'http';
+import type { ServerResponse } from 'http';
+import { Readable } from 'stream';
 import type { AddressInfo } from 'net';
 import { readResult } from '../../api/settle';
 import { get } from '../index';
@@ -26,6 +28,39 @@ describe('transport error causes', function () {
       await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
     }
   });
+
+  for (const status of [401, 404, 503]) {
+    it(`delivers a live HTTP ${status} stream after headers`, async function () {
+      let response: ServerResponse | undefined;
+      const server = createServer((_req, res) => {
+        response = res;
+        res.writeHead(status, { Connection: 'close' });
+        res.flushHeaders();
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      try {
+        const { port } = server.address() as AddressInfo;
+        const result = await get(`http://127.0.0.1:${port}/`, {
+          adapter: 'http', proxy: false, responseType: 'stream'
+        }).login(body => ({ handler: 'login', body }))
+          .error(err => {
+            expect(err.status).to.equal(status);
+            expect(err).not.to.have.property('bodyReadFailed');
+            return { handler: 'error', body: err.data };
+          });
+        expect(result).to.have.property('handler', status === 401 ? 'login' : 'error');
+        const { body } = result as { body: Readable };
+        expect(body).to.be.instanceOf(Readable);
+        response!.end('whole body');
+        const chunks = [];
+        for await (const chunk of body) chunks.push(chunk);
+        expect(Buffer.concat(chunks).toString()).to.equal('whole body');
+      } finally {
+        response?.destroy();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    });
+  }
 
   it('reports an interrupted 401 through the error path', async function () {
     const cause = new AxiosError('read failed', 'ERR_BAD_RESPONSE');

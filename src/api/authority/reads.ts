@@ -35,10 +35,7 @@ const SOFT_FAIL_REASONS: readonly SoftFailReason[] = [
   'RecipientNotWallet'
 ];
 
-/**
- * A read that did not answer with a value this SDK can read, or a
- * 404. Its value decides nothing.
- */
+/** An authority read that supplied insufficient evidence to determine the outcome. */
 export class AuthorityReadError extends Error {
   public readonly status?: number;
 
@@ -53,12 +50,12 @@ export class AuthorityReadError extends Error {
   }
 }
 
-// A 404 after a redirect is not the node's answer: it is an error.
 function isNotFound(answer: unknown): boolean {
   return (
     ownMember(answer, 'status') === NOT_FOUND &&
     typeof ownMember(answer, 'name') === 'string' &&
-    ownMember(answer, 'redirected') !== true
+    ownMember(answer, 'redirected') !== true &&
+    ownMember(answer, 'bodyReadFailed') !== true
   );
 }
 

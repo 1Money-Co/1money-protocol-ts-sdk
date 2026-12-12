@@ -441,7 +441,7 @@ export class Request {
     const stack: string = err?.stack ?? '';
     const receivedStatus = err.response?.status ?? err.request?.res?.statusCode;
     const bodyReadFailed = receivedStatus !== undefined &&
-      (!err.response || err.request?.res?.complete === false ||
+      (!err.response || err.request?.res?.aborted === true ||
         (err.code === 'ERR_BAD_RESPONSE' && err.response?.data === undefined));
     const status = receivedStatus ?? 500;
     const data = bodyReadFailed ? undefined : err.response?.data ?? undefined;

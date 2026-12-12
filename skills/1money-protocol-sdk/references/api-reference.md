@@ -137,6 +137,7 @@ quotes, not signed fee caps or admission guarantees.
 the last three report a certificate, which is final. A 404 does not prove the
 transaction never existed. Read it through `authorityOperationState` or
 `laneClawbackFate` (see the [token authority model](transactions.md#token-authority-model-settled-envelope-and-lane-clawback)).
+Both helpers throw `AuthorityReadError` when a receipt or status lookup receives 404 headers and the body read fails.
 
 `TransactionReceipt`:
 
