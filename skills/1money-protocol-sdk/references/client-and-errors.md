@@ -93,10 +93,14 @@ interface ParsedError<T extends string = string> {
   message: string;
   stack: string;
   status: number;   // HTTP status, or 500 if none
+  cause?: unknown;  // original error, non-enumerable
+  bodyReadFailed?: true; // received headers followed by an interrupted body
   data?: any;       // server error body when present
   problem?: ApiProblem; // parsed problem details of `data`, when present
 }
 ```
+
+For Node HTTP requests with `responseType: 'stream'`, the default 401 login path receives the readable stream as soon as headers arrive. Other rejected statuses expose it in `ParsedError.data`. Handle later read failures on the stream.
 
 `ApiProblem` (a type export of the root and of `/client`, `src/api/problem.ts`) is the node's RFC 9457
 problem body: `type` (the type URI; compare the whole string), `action` (one of
@@ -106,7 +110,7 @@ request ID, `urn:uuid:<id>`), `title`, `status`, and `members` (the typed
 members of the type, as sent; nested values are shared with `data`), with the
 accessors `txHash` (`tx_hash` as sent) and `retryAfterSecs`. `problem` is absent when the body has no string `type`
 (an older node, or an empty or text body). With the default login rule
-(`isLogin`, `src/client/index.ts`), an HTTP 401 never becomes a `ParsedError`:
+(`isLogin`, `src/client/index.ts`), a complete HTTP 401 takes the login path:
 the client passes the raw body to `.login()`, or resolves the promise with it, so it has no
 `problem`; read `type` and `action` from that body. Decide on `problem.type` and
 `problem.action`, never on `message` or `title`. A 404 with type
@@ -114,7 +118,7 @@ the client passes the raw body to `.login()`, or resolves the promise with it, s
 
 > **Timeout discriminator caveat.** A timeout is typed `ParsedError<'timeout'>`,
 > but that `'timeout'` is only the *type-level* tag — at runtime the object is a
-> plain `Error('timeout')`, so `name === 'Error'` and **`message === 'timeout'`**.
+> parsed error with a `TimeoutError` cause, so `name === 'Error'` and **`message === 'timeout'`**.
 > To detect a timeout in a `catch`, check `err.message === 'timeout'` (or just use
 > the `.timeout()` handler), **not** `err.name === 'timeout'`.
 
@@ -421,7 +425,7 @@ Errors the token authority helpers throw before or around a send:
 - `UnrecognizedEnvelopeModeError` (`submitted: false`, `reported`): a mode this
   SDK does not know. Nothing was sent; upgrade the SDK.
 - `AuthorityReadError` (`status?`): a state read gave no answer this SDK can
-  read and no 404: an HTTP error, no answer, an unknown status, or a receipt
+  read. Examples include an interrupted receipt or status 404, another HTTP error, no answer, an unknown status, or a receipt
   it cannot read. It says nothing about the transaction.
 - `laneClawbackRecordOf` (and `laneClawbackFate`) throws a plain `Error` for a
   stored lane clawback whose hash does not match its request.

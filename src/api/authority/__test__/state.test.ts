@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import 'mocha';
 
+import { axiosStatic, setInitConfig } from '@/client';
 import { AuthorityReadError } from '../reads';
 import { signLaneClawback } from '../send';
 import {
@@ -253,6 +254,38 @@ describe('lane clawback fate (on the holder lane)', function () {
   afterEach(function () {
     node.uninstall();
   });
+
+  for (const path of [RECEIPT, STATUS]) {
+    for (const globalHandler of [false, true]) {
+      it(`rejects an interrupted 404 from ${path} (global onError: ${globalHandler})`, async function () {
+        node = new MockNode({ [NONCE]: ok({ nonce: 3 }) }).install();
+        const mockAdapter = axiosStatic.getAdapter(axiosStatic.defaults.adapter);
+        axiosStatic.defaults.adapter = async config => {
+          if (config.url?.split('?')[0] === path) {
+            throw {
+              name: 'AxiosError',
+              code: 'ERR_BAD_RESPONSE',
+              message: 'stream has been aborted',
+              request: { res: { statusCode: 404, complete: false } }
+            };
+          }
+          return mockAdapter(config);
+        };
+        const baseURL = axiosStatic.defaults.baseURL;
+        setInitConfig({ baseURL, onError: globalHandler ? err => err : undefined });
+        try {
+          for (const read of [
+            () => authorityOperationState(SIGNER, 3, HASH),
+            () => laneClawbackFate(clawback)
+          ]) {
+            expect(await rejection(read())).to.be.instanceOf(AuthorityReadError);
+          }
+        } finally {
+          setInitConfig({ baseURL, onError: undefined });
+        }
+      });
+    }
+  }
 
   it('reads the holder nonce, not the signer nonce', async function () {
     node = new MockNode({

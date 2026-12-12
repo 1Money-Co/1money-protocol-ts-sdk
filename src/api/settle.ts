@@ -166,7 +166,9 @@ const TOO_MANY_REQUESTS = 429;
 // The HTTP status of a read error. A value that is not a
 // ParsedError came with a 2xx: its `status` member is data.
 function httpStatusOf(value: unknown): number | undefined {
-  return isParsedErrorShape(value) ? value.status : undefined;
+  return isParsedErrorShape(value) && ownMember(value, 'bodyReadFailed') !== true
+    ? value.status
+    : undefined;
 }
 
 // A rate-limit answer proves nothing about the
